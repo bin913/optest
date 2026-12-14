@@ -132,7 +132,7 @@ class FlagTrainWorkflowTest(unittest.TestCase):
         )
         self.assertIn("          - FlagTrain\n", workflow_text)
 
-    def test_flaggems_shared_runtime_images_and_shared_910b_flagtree(self):
+    def test_flaggems_runtime_images_and_shared_910b_flagtree(self):
         config = self.repos["repos"]["FlagGems"]
         self.assertEqual(
             self.repos["defaults"]["deps"]["flag-gems"],
@@ -146,7 +146,7 @@ class FlagTrainWorkflowTest(unittest.TestCase):
                 "no_deps": True,
             },
         )
-        self.assertNotIn("container_images", config)
+        self.assertEqual(set(config["container_images"]), {"C550"})
         self.assertFalse(config["deps"]["default"]["flag-gems"]["enabled"])
         self.assertNotIn("910B", config["deps"])
         self.assertEqual(
@@ -160,10 +160,11 @@ class FlagTrainWorkflowTest(unittest.TestCase):
 
         flaggems = self.build_matrix(
             "FlagGems",
-            vendors="Nvidia,Ascend,THead,Cambricon,AMD",
+            vendors="Nvidia,Ascend,MetaX,THead,Cambricon,AMD",
         )
         flaggems_by_name = {backend["name"]: backend for backend in flaggems["include"]}
         expected_images = {
+            "C550": "harbor.baai.ac.cn/flaggems/vllm0.30.0-metax-c550-maca3.10.1.11:20261211-a26adef1",
             "910B": "harbor.baai.ac.cn/flagos-runtime/flagos-runtime-ascend-cann9.2.1:2.3.0",
             "PPU-ZW810E": "harbor.baai.ac.cn/flagos-runtime/flagos-runtime-thead-ppu2.2.1:2.3.0",
             "MLU590-M9DE": "harbor.baai.ac.cn/flagos-runtime/flagos-runtime-cambricon-neuware4.7.2:2.3.0",
@@ -215,19 +216,19 @@ class FlagTrainWorkflowTest(unittest.TestCase):
         )
         self.assertEqual(
             flaggems_vllm_by_name["PPU-ZW810E"]["container_image"],
-            "harbor.baai.ac.cn/flaggems/vllm0.33.0-thead-ppu-zw810e-ppu2.2.1:20261208-78d2071b",
+            "harbor.baai.ac.cn/flaggems/vllm0.33.0-thead-ppu-zw810e-ppu2.2.1:20261211-a26adef1",
         )
         self.assertEqual(
             flaggems_vllm_by_name["BW1000"]["container_image"],
-            "harbor.baai.ac.cn/flaggems/vllm0.33.0-hygon-bw1000-dtk26.10:20261209-7a20c983",
+            "harbor.baai.ac.cn/flaggems/vllm0.33.0-hygon-bw1000-dtk26.10:20261211-a26adef1",
         )
         self.assertEqual(
             flaggems_vllm_by_name["MTT-S5000"]["container_image"],
-            "harbor.baai.ac.cn/flaggems/vllm0.32.0-mthreads-mtt-s5000-musa5.3.0:20261210-0045980e",
+            "harbor.baai.ac.cn/flaggems/vllm0.32.0-mthreads-mtt-s5000-musa5.3.0:20261211-a26adef1",
         )
         self.assertEqual(
             flaggems_vllm_by_name["C550"]["container_image"],
-            "harbor.baai.ac.cn/flaggems/vllm0.30.0-metax-c550-maca3.10.1.11:20261210-0045980e",
+            "harbor.baai.ac.cn/flaggems/vllm0.30.0-metax-c550-maca3.10.1.11:20261211-a26adef1",
         )
         self.assertEqual(
             flaggems_vllm_by_name["910B"]["container_image"],
@@ -237,20 +238,23 @@ class FlagTrainWorkflowTest(unittest.TestCase):
             flaggems_vllm_by_name["S60"]["container_image"],
             "harbor.baai.ac.cn/flaggems/vllm0.32.0-enflame-s60-tops1.9.29:20261208-78d2071b",
         )
-        for backend_name in ("PPU-ZW810E", "MTT-S5000"):
-            with self.subTest(backend=backend_name):
-                self.assertNotIn(
-                    {
-                        "PPU-ZW810E": "flagtree-ppu",
-                        "MTT-S5000": "flagtree-mthreads-musa5-3-0",
-                    }[backend_name],
-                    {
-                        dependency["package_name"]
-                        for dependency in self.upgrade_deps(
-                            flaggems_vllm_by_name[backend_name]
-                        )
-                    },
-                )
+        # FlagGems-vllm no longer disables the FlagTree re-pin for these two
+        # backends, so each now receives its backend-default FlagTree daily
+        # wheel ahead of flag-gems, like every other vllm backend.
+        self.assertEqual(
+            [
+                dependency["package_name"]
+                for dependency in self.upgrade_deps(flaggems_vllm_by_name["PPU-ZW810E"])
+            ],
+            ["flagtree-ppu", "flag-gems"],
+        )
+        self.assertEqual(
+            [
+                dependency["package_name"]
+                for dependency in self.upgrade_deps(flaggems_vllm_by_name["MTT-S5000"])
+            ],
+            ["flagtree-mthreads-musa5-3-0", "flag-gems"],
+        )
         self.assertEqual(
             self.upgrade_dep(flaggems_vllm_by_name["BW1000"], "flagtree-hcu-dtk2610")[
                 "version"
@@ -278,6 +282,21 @@ class FlagTrainWorkflowTest(unittest.TestCase):
         config = self.repos["repos"]["FlagAttention"]
 
         self.assertTrue(config["backends"]["S60"]["enabled"])
+
+    def test_flagattention_mirrors_flaggems_vllm_container_images(self):
+        flagattention = self.repos["repos"]["FlagAttention"]
+        flaggems_vllm = self.repos["repos"]["FlagGems-vllm"]
+
+        # FlagAttention runs on the same per-backend vllm images as
+        # FlagGems-vllm.
+        self.assertEqual(
+            flagattention["container_images"],
+            flaggems_vllm["container_images"],
+        )
+        # Neither repository carries a repo-level deps block, so both inherit the
+        # shared defaults and backend-default FlagTree re-pins unchanged.
+        self.assertNotIn("deps", flagattention)
+        self.assertNotIn("deps", flaggems_vllm)
 
     def test_backend_gpu_configuration_uses_dynamic_detection_by_default(self):
         self.assertNotIn("server", self.repos)
