@@ -305,6 +305,30 @@ class FlagTrainWorkflowTest(unittest.TestCase):
         self.assertNotIn("deps", flagattention)
         self.assertNotIn("deps", flaggems_vllm)
 
+    def test_ascend_container_verification_is_workflow_owned(self):
+        dockerfile = (
+            ROOT / "container/vllm/ascend-910b-cann9.2.1.Dockerfile"
+        ).read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/container-build.yaml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertNotIn("Version and import tripwire", dockerfile)
+        self.assertNotIn("import importlib.metadata as md", dockerfile)
+        self.assertIn("vllm/ascend)", workflow)
+        self.assertIn('md.version("torch-npu") == "2.10.0.post7"', workflow)
+        self.assertIn(
+            'md.version("flagcx") == "0.14.1+cann9.2.1.torch210"',
+            workflow,
+        )
+        self.assertIn("assert enable_custom_op()", workflow)
+        self.assertIn('hasattr(torch.ops._C_ascend, "compressor")', workflow)
+        self.assertIn(
+            'hasattr(torch.ops._C_ascend, "npu_sparse_flash_attention")',
+            workflow,
+        )
+        self.assertIn("assert torch.npu.is_available()", workflow)
+
     def test_backend_gpu_configuration_uses_dynamic_detection_by_default(self):
         self.assertNotIn("server", self.repos)
 
@@ -1042,8 +1066,14 @@ class FlagTrainWorkflowTest(unittest.TestCase):
         atb_setup = ascend_image.index(
             "echo '    . /usr/local/Ascend/nnal/atb/set_env.sh'"
         )
+        flagtree_pythonpath_setup = ascend_image.index(
+            "echo 'export PYTHONPATH=\"/opt/flagtree${PYTHONPATH:+:$PYTHONPATH}\"'"
+        )
         self.assertLess(work_path_setup, cann_setup)
         self.assertLess(cann_setup, atb_setup)
+        self.assertLess(atb_setup, flagtree_pythonpath_setup)
+        self.assertIn("/etc/profile.d/zz-flagos-ascend.sh", ascend_image)
+        self.assertNotIn("/etc/profile.d/flagos-ascend.sh", ascend_image)
 
     def test_matrix_resolves_command_timeout_without_dependency_policy(self):
         prepare_steps = self.workflow["jobs"]["prepare"]["steps"]
